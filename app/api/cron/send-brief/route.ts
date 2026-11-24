@@ -2,8 +2,9 @@ import { after } from "next/server";
 import { isAuthorized, unauthorized } from "@/lib/cron-auth";
 import { sendBrief } from "@/lib/send-brief";
 
-// 背景工作（抓資料 + OpenAI + 寄信）最多允許跑 60 秒（部署平台支援時生效）
-export const maxDuration = 60;
+// 背景工作（抓資料 + OpenAI + 寄信）平常就要 45~60 秒，60 秒上限會被 Vercel 砍掉（不寄信也不存檔），
+// 所以放寬到 300 秒（Vercel Hobby + Fluid compute 的上限）
+export const maxDuration = 300;
 
 // GET/POST /api/cron/send-brief（給 cron-job.org 排程呼叫）
 // Header：Authorization: Bearer <CRON_SECRET>

@@ -67,6 +67,7 @@ async function finmind<T>(dataset: string, dataId: string, startDate: string): P
   const res = await fetch(`${FINMIND_URL}?${params}`, {
     cache: "no-store",
     headers: token ? { Authorization: `Bearer ${token}` } : {},
+    signal: AbortSignal.timeout(20_000),
   });
   const text = await res.text();
   let j: { status?: number; msg?: string; data?: T[] };

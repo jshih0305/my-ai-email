@@ -37,7 +37,7 @@ export async function getWeather(): Promise<Weather> {
     "&current=temperature_2m,weather_code" +
     "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max" +
     `&timezone=${encodeURIComponent(TZ)}&forecast_days=1`;
-  const res = await fetch(url, { cache: "no-store" });
+  const res = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(15_000) });
   if (!res.ok) throw new Error(`Open-Meteo ${res.status}`);
   const j = await res.json();
   const code = j.daily.weather_code[0] as number;
@@ -86,6 +86,7 @@ async function fetchFeed({ source, url }: (typeof FEEDS)[number]): Promise<NewsI
   const res = await fetch(url, {
     cache: "no-store",
     headers: { "User-Agent": "Mozilla/5.0 my-ai-email" },
+    signal: AbortSignal.timeout(15_000),
   });
   if (!res.ok) throw new Error(`${source} RSS ${res.status}`);
   const feed = await new Parser().parseString(await res.text());
@@ -175,7 +176,7 @@ export async function summarize(input: {
     market: describeMarket(market),
     news: news.map(({ title, link, source }) => ({ title, link, source })),
   };
-  const client = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
+  const client = new OpenAI({ apiKey: process.env.OPENAI_API_KEY, timeout: 180_000, maxRetries: 1 });
   const completion = await client.chat.completions.create({
     model: process.env.OPENAI_MODEL ?? "gpt-5-mini",
     response_format: { type: "json_object" },
