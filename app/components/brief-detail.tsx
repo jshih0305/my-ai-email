@@ -1,5 +1,15 @@
 import type { NewsItem, StockDay, Summary, Weather } from "@/lib/daily-brief";
-import { nightSessionLabel, type Market, type Quote } from "@/lib/market";
+import {
+  foreignNetLevel,
+  foreignNetText,
+  nightSessionLabel,
+  US_INDICES,
+  volumeRatioLevel,
+  volumeRatioText,
+  type Market,
+  type Quote,
+} from "@/lib/market";
+import { openingScenario, SCENARIO_DISCLAIMER, tradingDayLabel, type Scenario } from "@/lib/scenario";
 
 export type BriefData = {
   weather: Weather | null;
@@ -63,11 +73,13 @@ function MarketRow({
   sub,
   quote,
   error,
+  note,
 }: {
   name: string;
   sub?: string | null;
   quote?: Quote | null;
   error?: string;
+  note?: React.ReactNode; // 第二行補充（夜盤量佔比）
 }) {
   const color = !quote
     ? ""
@@ -78,24 +90,28 @@ function MarketRow({
         : "";
   const arrow = !quote ? "" : quote.change > 0 ? "▲" : quote.change < 0 ? "▼" : "";
   return (
-    <div className="flex items-center justify-between gap-4 py-3 first:pt-0">
-      <div className="min-w-0">
-        <div className="font-medium">{name}</div>
-        {quote ? (
-          <div className="text-xs text-zinc-500 dark:text-zinc-400">{sub}</div>
-        ) : (
-          <ErrorNote text={error ?? "無資料"} />
+    <div className="py-3 first:pt-0">
+      <div className="flex items-center justify-between gap-4">
+        <div className="min-w-0">
+          <div className="font-medium">{name}</div>
+          {quote ? (
+            <div className="text-xs text-zinc-500 dark:text-zinc-400">{sub}</div>
+          ) : (
+            <ErrorNote text={error ?? "無資料"} />
+          )}
+        </div>
+        {quote && (
+          <div className="shrink-0 text-right tabular-nums">
+            <div className="text-xl font-semibold">{quote.close.toLocaleString()}</div>
+            <div className={`text-sm font-semibold ${color}`}>
+              {arrow}
+              {Math.abs(quote.change).toLocaleString()}（{quote.changePct.toFixed(2)}%）
+            </div>
+          </div>
         )}
       </div>
-      {quote && (
-        <div className="shrink-0 text-right tabular-nums">
-          <div className="text-xl font-semibold">{quote.close.toLocaleString()}</div>
-          <div className={`text-sm font-semibold ${color}`}>
-            {arrow}
-            {Math.abs(quote.change).toLocaleString()}（{quote.changePct.toFixed(2)}%）
-          </div>
-        </div>
-      )}
+      {/* 補充資訊放在整列下方、用滿整個寬度，雙欄版面時才不會被擠到斷行 */}
+      {quote && note && <div className="mt-1.5 space-y-0.5">{note}</div>}
     </div>
   );
 }
@@ -131,6 +147,42 @@ const fmtTime = (iso: string) =>
   }).format(new Date(iso));
 
 /** 顯示一份晨報的完整內容（天氣、股價、新聞、鼓勵） */
+// 劇本配色：台股慣例漲紅跌綠；劇本二用琥珀色警示、劇本四用藍色
+const TONE: Record<Scenario["tone"], string> = {
+  up: "bg-red-50 text-red-700 dark:bg-red-950/40 dark:text-red-300",
+  down: "bg-green-50 text-green-700 dark:bg-green-950/40 dark:text-green-300",
+  warn: "bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300",
+  rebound: "bg-blue-50 text-blue-700 dark:bg-blue-950/40 dark:text-blue-300",
+  neutral: "bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300",
+};
+
+function ScenarioCard({ s }: { s: Scenario }) {
+  return (
+    <Card title={`台股開盤劇本・${tradingDayLabel(s.tradingDay)}（推測）`} icon="🧭">
+      <div className={`rounded-xl p-4 ${TONE[s.tone]}`}>
+        <div className="text-sm font-semibold">
+          {s.title}・{s.condition}
+        </div>
+        <div className="mt-1 text-2xl font-bold">{s.outlook.join("・")}</div>
+      </div>
+      <div className="mt-4 text-sm font-semibold text-zinc-600 dark:text-zinc-300">判斷依據</div>
+      <ul className="mt-1 list-disc space-y-1 pl-5 text-sm text-zinc-700 dark:text-zinc-300">
+        {s.evidence.map((e) => (
+          <li key={e}>{e}</li>
+        ))}
+      </ul>
+      {s.cautions.length > 0 && (
+        <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-amber-700 dark:text-amber-400">
+          {s.cautions.map((c) => (
+            <li key={c}>{c}</li>
+          ))}
+        </ul>
+      )}
+      <p className="mt-4 text-xs leading-5 text-zinc-400">{SCENARIO_DISCLAIMER}</p>
+    </Card>
+  );
+}
+
 export default function BriefDetail({ brief }: { brief: BriefData }) {
   const { weather, market, stock, news = [], summary, errors } = brief;
   const up = (stock?.change ?? 0) > 0;
@@ -139,6 +191,7 @@ export default function BriefDetail({ brief }: { brief: BriefData }) {
   const changeColor = up ? "text-red-600" : down ? "text-green-600" : "";
   const prevClose = stock ? stock.close - stock.change : 0;
   const pct = stock && prevClose ? (stock.change / prevClose) * 100 : 0;
+  const scenario = openingScenario(market?.night, market?.foreignNight);
 
   return (
     <div className="grid gap-6">
@@ -171,7 +224,7 @@ export default function BriefDetail({ brief }: { brief: BriefData }) {
           <AiNote text={summary?.weatherSummary} />
         </Card>
 
-        {/* 市場：台指期夜盤、費半、道瓊（舊紀錄沒有 market，改顯示台積電） */}
+        {/* 市場：台指期夜盤、美股四大指數（舊紀錄沒有 market，改顯示台積電） */}
         {market || !stock ? (
           <Card title="台指期夜盤・美股" icon="📊">
             <div className="divide-y divide-zinc-100 dark:divide-zinc-800">
@@ -179,24 +232,61 @@ export default function BriefDetail({ brief }: { brief: BriefData }) {
                 name="台指期夜盤"
                 sub={
                   market?.night
-                    ? `${nightSessionLabel(market.night)}・${market.night.volume.toLocaleString()} 口`
+                    ? `${nightSessionLabel(market.night)}・${market.night.volume.toLocaleString()} 口` // 不斷行空格：數字和「口」不要被拆開
                     : undefined
                 }
                 quote={market?.night}
                 error={errors?.night}
+                note={
+                  <>
+                    {market?.night?.volumeRatio != null && (
+                      <div
+                        className={`text-xs ${
+                          volumeRatioLevel(market.night.volumeRatio).level === "high"
+                            ? "font-semibold text-amber-700 dark:text-amber-400"
+                            : "text-zinc-500 dark:text-zinc-400"
+                        }`}
+                      >
+                        {volumeRatioText(market.night)}
+                      </div>
+                    )}
+                    {market?.foreignNight ? (
+                      <div
+                        className={`text-xs ${
+                          !foreignNetLevel(market.foreignNight.net).clear
+                            ? "text-zinc-500 dark:text-zinc-400"
+                            : market.foreignNight.net > 0
+                              ? "font-semibold text-red-600 dark:text-red-400"
+                              : "font-semibold text-green-600 dark:text-green-400"
+                        }`}
+                      >
+                        {foreignNetText(market.foreignNight)}
+                      </div>
+                    ) : (
+                      errors?.foreignNight && (
+                        <div className="text-xs text-zinc-400">
+                          外資夜盤多空淨額：{errors.foreignNight}
+                        </div>
+                      )
+                    )}
+                  </>
+                }
               />
-              <MarketRow
-                name="費城半導體"
-                sub={market?.sox && `美國 ${md(market.sox.date)}`}
-                quote={market?.sox}
-                error={errors?.sox}
-              />
-              <MarketRow
-                name="道瓊工業"
-                sub={market?.dji && `美國 ${md(market.dji.date)}`}
-                quote={market?.dji}
-                error={errors?.dji}
-              />
+              {US_INDICES.filter(
+                // 舊紀錄沒有 S&P 500、那斯達克，就不顯示那兩列
+                ({ key }) => !market || key in market || errors?.[key],
+              ).map(({ key, name }) => {
+                const q = market?.[key];
+                return (
+                  <MarketRow
+                    key={key}
+                    name={name}
+                    sub={q && `美國 ${md(q.date)}`}
+                    quote={q}
+                    error={errors?.[key]}
+                  />
+                );
+              })}
             </div>
             <AiNote text={summary?.marketSummary} />
           </Card>
@@ -233,6 +323,9 @@ export default function BriefDetail({ brief }: { brief: BriefData }) {
         </Card>
         )}
       </div>
+
+      {/* 台股開盤劇本（規則推測；舊紀錄沒有外資資料就不顯示） */}
+      {scenario && <ScenarioCard s={scenario} />}
 
       {/* 新聞：AI 挑選的重點；AI 失敗時退回顯示最新標題 */}
       <Card title="今日重點新聞" icon="📰">

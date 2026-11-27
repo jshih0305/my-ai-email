@@ -1,6 +1,17 @@
 import OpenAI from "openai";
+import { openingScenario } from "@/lib/scenario";
 import Parser from "rss-parser";
-import { getNightFutures, getUSIndex, nightSession, type Market, type Quote } from "@/lib/market";
+import {
+  foreignNetLevel,
+  getForeignNight,
+  getNightFutures,
+  getUSIndex,
+  nightSession,
+  US_INDICES,
+  volumeRatioLevel,
+  type Market,
+  type Quote,
+} from "@/lib/market";
 
 const TZ = "Asia/Taipei";
 
@@ -149,9 +160,30 @@ function describeMarket(m: Market) {
       漲跌點數: m.night.change,
       漲跌幅百分比: m.night.changePct,
       成交量口數: m.night.volume,
+      ...(m.night.volumeRatio != null && {
+        夜盤開始當天日盤成交量口數: m.night.dayVolume,
+        夜盤量佔比百分比: m.night.volumeRatio,
+        夜盤量佔比解讀: volumeRatioLevel(m.night.volumeRatio).label,
+      }),
+      ...(m.foreignNight && {
+        外資夜盤多方交易口數: m.foreignNight.long,
+        外資夜盤空方交易口數: m.foreignNight.short,
+        外資夜盤多空淨額口數: m.foreignNight.net,
+        外資夜盤態度: foreignNetLevel(m.foreignNight.net).label,
+      }),
     },
-    費城半導體指數: m.sox && { 美國交易日: m.sox.date, ...quoteFields(m.sox) },
-    道瓊工業指數: m.dji && { 美國交易日: m.dji.date, ...quoteFields(m.dji) },
+    ...(() => {
+      const s = openingScenario(m.night, m.foreignNight);
+      return s
+        ? { 台股開盤劇本: { 劇本: s.title, 條件: s.condition, 推測: s.outlook.join("、"), 可信度提醒: s.cautions } }
+        : {};
+    })(),
+    ...Object.fromEntries(
+      US_INDICES.map(({ key, name }) => {
+        const q = m[key];
+        return [`${name}指數`, q ? { 美國交易日: q.date, ...quoteFields(q) } : null];
+      }),
+    ),
   };
 }
 
@@ -186,8 +218,8 @@ export async function summarize(input: {
         content:
           "你是一位溫暖的每日晨報助理，使用繁體中文。根據使用者提供的資料，回傳 JSON，欄位為：" +
           "weatherSummary（今日天氣重點與穿著/帶傘建議）、" +
-          "marketSummary（4~6 句：先依 market 說明前一晚台指期夜盤、費城半導體、道瓊的概況與漲跌幅；" +
-          "再綜合判斷「此夜盤反映的台股交易日」開盤與盤勢可能偏多、偏空或震盪，並點出費半對半導體/電子權值股的連動；" +
+          "marketSummary（4~6 句：先依 market 說明前一晚台指期夜盤與美股四大指數（道瓊、S&P 500、那斯達克、費城半導體）的概況與漲跌幅；" +
+          "若有夜盤量佔比，要寫出數值並據此說明夜盤漲跌的可信度（< 30% 參考價值較低；30~40% 一般；> 40% 參考價值高，代表夜盤時段很可能有影響行情的新消息或重大事件）；若有外資夜盤多空淨額，要寫出口數並說明外資在夜盤站在哪一邊（正數偏多、負數偏空；超過 ±1000 口代表態度明確、需要注意，否則態度不明確）；若有台股開盤劇本（依規則判斷，晨報另有專區顯示），結論要與該劇本一致、不要矛盾，並強調只是推測；再綜合判斷「此夜盤反映的台股交易日」開盤與盤勢可能偏多、偏空或震盪，並點出費半對半導體/電子權值股的連動；" +
           "若該交易日不是今天（例如今天是週末或假日），要寫成「下一個交易日（M/D，星期X）」而不是「今天」；" +
           "要寫出資料日期，只有當夜盤結束日或美國交易日明顯早於最近一晚時才提醒資料可能尚未更新，否則不要加這類提醒；屬推估、勿給個股買賣建議）、" +
           "newsSummary（陣列，從 news 挑 6~8 則，每則含 title、summary（1~2 句說明重點與對市場/科技股的影響）、link、" +
@@ -231,12 +263,11 @@ export type DailyBrief = {
 };
 
 export async function buildDailyBrief(): Promise<DailyBrief> {
-  const [weather, night, sox, dji, news] = await Promise.allSettled([
+  const [weather, night, news, ...us] = await Promise.allSettled([
     getWeather(),
     getNightFutures(),
-    getUSIndex("^SOX"),
-    getUSIndex("^DJI"),
     getNews(),
+    ...US_INDICES.map((i) => getUSIndex(i.symbol)),
   ]);
 
   const errors: Record<string, string> = {};
@@ -246,13 +277,19 @@ export async function buildDailyBrief(): Promise<DailyBrief> {
     return null;
   };
 
+  // 外資夜盤多空淨額要用夜盤的日期去查，所以等夜盤拿到後再抓
+  const nightData = pick("night", night);
+  const foreignNight = nightData
+    ? pick("foreignNight", (await Promise.allSettled([getForeignNight(nightData.date)]))[0])
+    : null;
+
   const data = {
     weather: pick("weather", weather),
     market: {
-      night: pick("night", night),
-      sox: pick("sox", sox),
-      dji: pick("dji", dji),
-    },
+      night: nightData,
+      foreignNight,
+      ...Object.fromEntries(US_INDICES.map((i, idx) => [i.key, pick(i.key, us[idx])])),
+    } as Market,
     news: pick("news", news) ?? [],
   };
 
