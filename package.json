@@ -9,7 +9,7 @@
     "lint": "eslint"
   },
   "dependencies": {
-    "mongoose": "^9.11.4",
+    "mongoose": "^9.13.2",
     "next": "16.4.6",
     "openai": "^7.47.0",
     "react": "19.3.0",
